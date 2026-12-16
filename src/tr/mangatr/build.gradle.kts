@@ -6,13 +6,14 @@ plugins {
 
 keiyoushi {
     name = "Manga-TR"
-    versionCode = 30
+    versionCode = 31
     contentWarning = ContentWarning.MIXED
 
     deeplink {
         host("www.manga-tr.com")
         host("manga-tr.com")
         path("/manga-..*")
+        path("/id-..*")
     }
 
     source {

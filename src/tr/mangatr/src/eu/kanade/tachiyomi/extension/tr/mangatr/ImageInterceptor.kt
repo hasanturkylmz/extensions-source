@@ -34,7 +34,7 @@ class ImageInterceptor : Interceptor {
     private fun decode(source: BufferedSource, image: ImageKey): Bitmap {
         if (source.readByteString(4).utf8() != MAGIC) throw IOException(PAGE_FAILED)
         source.skip(4)
-        val seed = Reader15.imageSeed(image.index, image.key, image.ticket)
+        val seed = image.key xor IMAGE_SALT
         return UnmaskSource(source, seed).buffer().inputStream().use(BitmapFactory::decodeStream)
             ?: throw IOException(PAGE_FAILED)
     }
@@ -66,9 +66,8 @@ class ImageInterceptor : Interceptor {
     private fun unshuffle(source: Bitmap, image: ImageKey): Bitmap {
         val width = source.width
         val height = source.height
-        val seed = Reader15.fnv1a("${image.index}:${image.ticket}") and 0xFFFF
-        val cuts = image.cuts.map { (it xor seed) and 0xFFFF }
-        val flags = (image.meta xor seed) and 0xFFFF
+        val cuts = image.cuts
+        val flags = image.meta and 0xFFFF
 
         val destX = stripStarts(width, cuts)
         val stripWidth = List(STRIPS) { (destX.getOrNull(it + 1) ?: width) - destX[it] }
@@ -107,22 +106,22 @@ class ImageInterceptor : Interceptor {
         return sourceX
     }
 
-    class ImageKey(val index: Int, val cuts: List<Int>, val meta: Int, val key: Int, val ticket: String) {
-        constructor(panel: Reader15.Panel, ticket: String) : this(panel.index, panel.cuts, panel.meta, panel.key, ticket)
+    class ImageKey(val index: Int, val cuts: List<Int>, val meta: Int, val key: Int) {
+        constructor(panel: UiSyncPanelDto) : this(panel.i, panel.c, panel.m, panel.k)
 
-        fun toFragment() = (listOf(index) + cuts + listOf(meta, key)).joinToString(",") + ",$ticket"
+        fun toFragment() = (listOf(index) + cuts + listOf(meta, key)).joinToString(",")
 
         companion object {
             fun parse(fragment: String): ImageKey {
-                val fields = fragment.split(",")
-                val numbers = fields.dropLast(1).map(String::toInt)
-                return ImageKey(numbers[0], numbers.subList(1, 4), numbers[4], numbers[5], fields.last())
+                val numbers = fragment.split(",").map(String::toInt)
+                return ImageKey(numbers[0], numbers.subList(1, 4), numbers[4], numbers[5])
             }
         }
     }
 
     companion object {
         private const val MAGIC = "MTR5"
+        private const val IMAGE_SALT = 0xA515C3F1.toInt()
         private const val HEAD_SIZE = 4096
         private const val STRIDE = 64
         private const val STRIPS = 4
