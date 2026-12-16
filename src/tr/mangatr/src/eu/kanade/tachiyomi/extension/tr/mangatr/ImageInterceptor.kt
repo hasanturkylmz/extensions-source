@@ -34,7 +34,7 @@ class ImageInterceptor : Interceptor {
     private fun decode(source: BufferedSource, image: ImageKey): Bitmap {
         if (source.readByteString(4).utf8() != MAGIC) throw IOException(PAGE_FAILED)
         source.skip(4)
-        val seed = image.key xor IMAGE_SALT
+        val seed = image.key.toInt() xor IMAGE_SALT
         return UnmaskSource(source, seed).buffer().inputStream().use(BitmapFactory::decodeStream)
             ?: throw IOException(PAGE_FAILED)
     }
@@ -106,15 +106,20 @@ class ImageInterceptor : Interceptor {
         return sourceX
     }
 
-    class ImageKey(val index: Int, val cuts: List<Int>, val meta: Int, val key: Int) {
+    class ImageKey(val index: Int, val cuts: List<Int>, val meta: Int, val key: Long) {
         constructor(panel: UiSyncPanelDto) : this(panel.i, panel.c, panel.m, panel.k)
 
         fun toFragment() = (listOf(index) + cuts + listOf(meta, key)).joinToString(",")
 
         companion object {
             fun parse(fragment: String): ImageKey {
-                val numbers = fragment.split(",").map(String::toInt)
-                return ImageKey(numbers[0], numbers.subList(1, 4), numbers[4], numbers[5])
+                val fields = fragment.split(",")
+                return ImageKey(
+                    index = fields[0].toInt(),
+                    cuts = fields.subList(1, 4).map(String::toInt),
+                    meta = fields[4].toInt(),
+                    key = fields[5].toLong(),
+                )
             }
         }
     }

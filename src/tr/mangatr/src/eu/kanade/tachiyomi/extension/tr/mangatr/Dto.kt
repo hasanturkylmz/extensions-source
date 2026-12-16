@@ -41,7 +41,7 @@ class UiSyncPanelsDto(
 class UiSyncPanelDto(
     val i: Int,
     val u: String,
-    val k: Int,
+    val k: Long,
     val m: Int,
     val c: List<Int>,
 )
