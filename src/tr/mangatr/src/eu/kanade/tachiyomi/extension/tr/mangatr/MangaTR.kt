@@ -225,6 +225,7 @@ abstract class MangaTR : KeiSource() {
         val number = link.selectFirst(".bento-ep-chapter-num")?.text()?.removeSuffix(".")
         val subtitle = element.selectFirst(".bento-ep-subtitle")?.textOrNull()
         name = listOfNotNull(number?.let { "Bölüm $it" }, subtitle).joinToString(" - ").ifEmpty { link.text() }
+        chapterNumber = number?.replace(',', '.')?.toFloatOrNull() ?: -1f
         dateUpload = parseRelativeDate(element.selectFirst(".bento-ep-meta-time")?.text())
         // Green dropdown entries are the translation groups, purple ones the uploading member
         scanlators = element.select(".chapter-dropdown-content .dropdown-item-yesil")
@@ -284,9 +285,8 @@ abstract class MangaTR : KeiSource() {
                         .url(verifyUrl)
                         .post(ChallengeRequestDto(challenge).toJsonRequestBody())
                         .header("Accept", "application/json")
-                        .header("Referer", request.url.toString())
                         .header("X-Requested-With", "XMLHttpRequest")
-                        .fetch(Fetch.XHR)
+                        .fetch(Fetch.XHR.from(request.url))
                         .build()
 
                     network.client.newCall(verifyRequest).execute().close()
