@@ -238,19 +238,34 @@ abstract class MangaTR : KeiSource() {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         val pages = document.select(".chapter-content [data-page-index]")
         if (pages.isEmpty() && document.selectFirst("h2.mtr-auth-title, div#uyari") != null) throw Exception(LOGIN_REQUIRED)
-        val ref = document.selectFirst("[data-ui-slot][data-ui-ref]")?.attr("data-ui-ref")?.takeIf { it.isNotEmpty() }
-            ?: throw Exception(SITE_CHANGED)
-        return List(pages.size) { index -> Page(index, url = "${document.location()}#$ref") }
+        val slot = document.selectFirst("[data-ui-slot][data-ui-ref]") ?: throw Exception(SITE_CHANGED)
+        val kind = slot.attr("data-ui-slot")
+        val ref = slot.attr("data-ui-ref").takeIf { it.isNotEmpty() } ?: throw Exception(SITE_CHANGED)
+        return List(pages.size) { index -> Page(index, url = "${document.location()}#$kind:$ref") }
     }
 
     override suspend fun getImageUrl(page: Page): String {
         val pageUrl = page.url.toHttpUrl()
         val chapterUrl = pageUrl.newBuilder().fragment(null).build()
-        val ref = pageUrl.fragment!!
-        val batch = (page.index / PANEL_SIZE) * PANEL_SIZE
-        val panels = getPanels(chapterUrl, ref, batch)
+        val fragment = pageUrl.fragment!!
+        val (kind, ref) = if (':' in fragment) {
+            fragment.substringBefore(':') to fragment.substringAfter(':')
+        } else {
+            "panels" to fragment
+        }
+        val panels = if (kind == "frames") {
+            getOpenFrames(chapterUrl, ref)
+        } else {
+            val batch = (page.index / PANEL_SIZE) * PANEL_SIZE
+            getPanels(chapterUrl, ref, batch)
+        }
         val panel = panels.first { it.i == page.index }
-        return "${panel.u}#${ImageInterceptor.ImageKey(panel).toFragment()}"
+        val imageFragment = if (!panel.x.isNullOrEmpty() && !panel.n.isNullOrEmpty()) {
+            ImageInterceptor.v17Fragment(panel.x, panel.n)
+        } else {
+            ImageInterceptor.ImageKey(panel).toFragment()
+        }
+        return "${panel.u}#$imageFragment"
     }
 
     override fun getImageRequest(page: Page): Request = super.getImageRequest(page).newBuilder()
@@ -262,6 +277,12 @@ abstract class MangaTR : KeiSource() {
     }
 
     private val panelLock = Mutex()
+
+    private suspend fun getOpenFrames(chapterUrl: HttpUrl, ref: String): List<UiSyncPanelDto> = panelLock.withLock {
+        val cacheKey = "frames:$ref"
+        panels[cacheKey]?.let { return it }
+        return uiSync.openFrames(chapterUrl, ref).also { panels[cacheKey] = it }
+    }
 
     private suspend fun getPanels(chapterUrl: HttpUrl, ref: String, batch: Int): List<UiSyncPanelDto> = panelLock.withLock {
         val cacheKey = "$ref:$batch"

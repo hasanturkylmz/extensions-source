@@ -5,20 +5,26 @@ import app.cash.quickjs.QuickJs
 import eu.kanade.tachiyomi.network.HttpException
 import keiyoushi.network.Fetch
 import keiyoushi.network.post
+import keiyoushi.utils.aesDecrypt
 import keiyoushi.utils.aesDecryptWithPrependedIv
 import keiyoushi.utils.aesGcm
 import keiyoushi.utils.hmacSha256
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.runWebView
 import keiyoushi.utils.sha256
 import keiyoushi.utils.toJsonRequestBody
+import keiyoushi.utils.toJsonString
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.IOException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 class UiSync(
     private val baseUrl: String,
@@ -28,6 +34,71 @@ class UiSync(
     private val mutex = Mutex()
     private var sessionKey: ByteArray? = null
     private var clockSkewSec: Long = 0L
+
+    suspend fun openFrames(chapterUrl: HttpUrl, ref: String): List<UiSyncPanelDto> {
+        var misses = 0
+        for (attempt in 0..MAX_OPEN_ATTEMPTS) {
+            if (attempt > 0) delay(attempt.seconds)
+            var arrived = false
+            try {
+                val data = client.post(
+                    "$baseUrl/app/manga/api/ui-sync.php?m=open",
+                    xhrHeaders(),
+                    Fetch.XHR.from(chapterUrl),
+                    UiSyncOpenRequestDto(r = ref, t = misses).toJsonRequestBody(),
+                ).parseAs<UiSyncOpenDto>()
+                arrived = true
+                if (data.c.isEmpty() || data.s.isEmpty() || data.d.isEmpty()) {
+                    throw IOException("Geçersiz okuyucu yanıtı")
+                }
+
+                val answer = solveLock(chapterUrl.toString(), data.c)
+                val rawKey = "${data.s}:$answer:$ref".sha256()
+                val blob = Base64.decode(data.d, Base64.DEFAULT)
+                if (blob.size < IV_SIZE + TAG_SIZE) throw IOException("Geçersiz panel yanıtı")
+                val iv = blob.copyOfRange(0, IV_SIZE)
+                val ct = blob.copyOfRange(IV_SIZE, blob.size)
+                val plain = ct.aesDecrypt(aesGcm(rawKey, iv))
+                return plain.decodeToString().parseAs<UiSyncPanelsDto>().pages
+            } catch (e: Exception) {
+                if (arrived) misses++
+                if (attempt >= MAX_OPEN_ATTEMPTS) throw e
+            }
+        }
+        throw IOException("Sayfa listesi alınamadı")
+    }
+
+    private suspend fun solveLock(chapterUrl: String, code: String): String {
+        val origin = baseUrl.toHttpUrl().let { "${it.scheme}://${it.host}" }
+        return runWebView(timeout = 15.seconds) {
+            webMessageBridge("lockBridge", setOf(origin)) { message ->
+                if (message.startsWith(ERR_PREFIX)) {
+                    reject(IOException(message.removePrefix(ERR_PREFIX)))
+                } else {
+                    resolve(message)
+                }
+            }
+            onPageFinished {
+                val script = """
+                    (async function() {
+                        var host = document.createElement('div');
+                        host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;';
+                        document.documentElement.appendChild(host);
+                        try {
+                            var res = String(await (new Function('h', ${code.toJsonString()}))(host.attachShadow({ mode: 'closed' })));
+                            window.lockBridge.postMessage(res);
+                        } catch (e) {
+                            window.lockBridge.postMessage('$ERR_PREFIX' + (e && e.message ? e.message : String(e)));
+                        } finally {
+                            host.remove();
+                        }
+                    })();
+                """.trimIndent()
+                evaluateJs(script)
+            }
+            loadData(chapterUrl, """<!doctype html><html><head><link rel="icon" href="data:,"></head><body></body></html>""")
+        }
+    }
 
     suspend fun fetchPanels(chapterUrl: HttpUrl, ref: String, offset: Int): List<UiSyncPanelDto> {
         val key = ensureKey(chapterUrl, forceNew = false)
@@ -76,7 +147,7 @@ class UiSync(
         }
 
         val powBytes = solvePow(init.s, jsAns, init.b)
-        val verifyBody = UiSyncVerifyRequestDto(a = jsAns, p = powBytes.first.toString(), g = PROBE).toJsonRequestBody()
+        val verifyBody = UiSyncVerifyRequestDto(a = jsAns, p = powBytes.first.toString(), g = PROBE, s = init.s).toJsonRequestBody()
         val verify = client.post("$baseUrl/app/manga/api/ui-sync.php?m=verify", headers, from, verifyBody)
             .parseAs<UiSyncVerifyDto>()
         if (verify.k.isEmpty()) throw IOException("Okuyucu doğrulaması başarısız oldu")
@@ -115,8 +186,11 @@ class UiSync(
 
     companion object {
         private const val IV_SIZE = 12
+        private const val TAG_SIZE = 16
         private const val KEY_SIZE = 32
+        private const val MAX_OPEN_ATTEMPTS = 2
         private const val MAX_POW_NONCE = 500_000
         private const val PROBE = "1080x2400:8:1"
+        private const val ERR_PREFIX = "ERR:"
     }
 }

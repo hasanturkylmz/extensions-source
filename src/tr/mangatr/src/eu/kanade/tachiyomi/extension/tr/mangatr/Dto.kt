@@ -17,12 +17,26 @@ class UiSyncVerifyRequestDto(
     val a: String,
     val p: String,
     val g: String,
+    val s: String,
 )
 
 @Serializable
 class UiSyncVerifyDto(
     val k: String = "",
     val st: Long = 0L,
+)
+
+@Serializable
+class UiSyncOpenRequestDto(
+    val r: String,
+    val t: Int = 0,
+)
+
+@Serializable
+class UiSyncOpenDto(
+    val c: String = "",
+    val s: String = "",
+    val d: String = "",
 )
 
 @Serializable
@@ -41,7 +55,9 @@ class UiSyncPanelsDto(
 class UiSyncPanelDto(
     val i: Int,
     val u: String,
-    val k: Long,
-    val m: Int,
-    val c: List<Int>,
+    val k: Long = 0L,
+    val m: Int = 0,
+    val c: List<Int> = emptyList(),
+    val x: String?,
+    val n: String?,
 )

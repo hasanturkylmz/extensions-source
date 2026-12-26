@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.util.Base64
+import keiyoushi.utils.aesCtr
+import keiyoushi.utils.aesDecrypt
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Response
@@ -19,8 +22,25 @@ class ImageInterceptor : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val image = request.url.fragment?.let(ImageKey::parse) ?: return chain.proceed(request)
+        val fragment = request.url.fragment ?: return chain.proceed(request)
 
+        if (fragment.startsWith(V17_PREFIX)) {
+            val (_, keyB64, counterB64) = fragment.split(":")
+            val response = chain.proceed(request)
+            if (!response.isSuccessful) return response
+            val source = response.body.source()
+            if (source.readByteString(4).utf8() != MAGIC_V17) {
+                response.close()
+                throw IOException(PAGE_FAILED)
+            }
+            source.skip(4)
+            val key = Base64.decode(keyB64, Base64.DEFAULT)
+            val counter = Base64.decode(counterB64, Base64.DEFAULT)
+            val body = source.aesDecrypt(aesCtr(key, counter)).buffer().asResponseBody("image/jpeg".toMediaType())
+            return response.newBuilder().body(body).build()
+        }
+
+        val image = ImageKey.parse(fragment)
         val response = chain.proceed(request)
         if (!response.isSuccessful) return response
         val output = response.use { unshuffle(decode(it.body.source(), image), image) }
@@ -126,6 +146,8 @@ class ImageInterceptor : Interceptor {
 
     companion object {
         private const val MAGIC = "MTR5"
+        private const val MAGIC_V17 = "MT17"
+        private const val V17_PREFIX = "v17:"
         private const val IMAGE_SALT = 0xA515C3F1.toInt()
         private const val HEAD_SIZE = 4096
         private const val STRIDE = 64
@@ -134,6 +156,8 @@ class ImageInterceptor : Interceptor {
         private const val NARROW_WIDTH = 32
         private const val FLIP_VERTICAL = 1 shl 4
         private const val PAGE_FAILED = "Sayfa yüklenemedi; bölümü yeniden açıp tekrar deneyin."
+
+        fun v17Fragment(keyB64: String, counterB64: String) = "$V17_PREFIX$keyB64:$counterB64"
 
         private val PERMUTATIONS: List<List<Int>> = (0 until STRIPS).flatMap { a ->
             (0 until STRIPS).filter { it != a }.flatMap { b ->
