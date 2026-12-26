@@ -283,7 +283,15 @@ abstract class MangaTR : KeiSource() {
     private suspend fun getOpenFrames(chapterUrl: HttpUrl, ref: String): List<UiSyncPanelDto> = panelLock.withLock {
         val cacheKey = "frames:$ref"
         panels[cacheKey]?.let { return it }
-        return uiSync.openFrames(chapterUrl, ref).also { panels[cacheKey] = it }
+        val result = uiSync.openFrames(chapterUrl, ref) ?: run {
+            val document = client.get(chapterUrl, Fetch.DOCUMENT).asJsoup()
+            val freshRef = document.selectFirst("[data-ui-slot][data-ui-ref]")
+                ?.attr("data-ui-ref")
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw Exception(SITE_CHANGED)
+            uiSync.openFrames(chapterUrl, freshRef) ?: throw Exception(SITE_CHANGED)
+        }
+        result.also { panels[cacheKey] = it }
     }
 
     private suspend fun getPanels(chapterUrl: HttpUrl, ref: String, batch: Int): List<UiSyncPanelDto> = panelLock.withLock {

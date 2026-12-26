@@ -35,7 +35,7 @@ class UiSync(
     private var sessionKey: ByteArray? = null
     private var clockSkewSec: Long = 0L
 
-    suspend fun openFrames(chapterUrl: HttpUrl, ref: String): List<UiSyncPanelDto> {
+    suspend fun openFrames(chapterUrl: HttpUrl, ref: String): List<UiSyncPanelDto>? {
         var misses = 0
         for (attempt in 0..MAX_OPEN_ATTEMPTS) {
             if (attempt > 0) delay(attempt.seconds)
@@ -46,7 +46,12 @@ class UiSync(
                     xhrHeaders(),
                     Fetch.XHR.from(chapterUrl),
                     UiSyncOpenRequestDto(r = ref, t = misses).toJsonRequestBody(),
-                ).parseAs<UiSyncOpenDto>()
+                    ensureSuccess = false,
+                ).use { response ->
+                    if (response.code == 403 || response.code == 404) return null
+                    if (!response.isSuccessful) throw HttpException(response.code)
+                    response.parseAs<UiSyncOpenDto>()
+                }
                 arrived = true
                 if (data.c.isEmpty() || data.s.isEmpty() || data.d.isEmpty()) {
                     throw IOException("Geçersiz okuyucu yanıtı")
