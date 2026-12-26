@@ -49,6 +49,7 @@ abstract class MangaTR : KeiSource() {
 
     private val xhrHeaders get() = headersBuilder()
         .set("X-Requested-With", "XMLHttpRequest")
+        .set("Accept-Encoding", "identity")
         .build()
 
     private val uiSync by lazy { UiSync(baseUrl, client) { xhrHeaders } }
@@ -269,6 +270,7 @@ abstract class MangaTR : KeiSource() {
     }
 
     override fun getImageRequest(page: Page): Request = super.getImageRequest(page).newBuilder()
+        .header("Accept-Encoding", "identity")
         .fetch(Fetch.XHR.from(page.url))
         .build()
 
